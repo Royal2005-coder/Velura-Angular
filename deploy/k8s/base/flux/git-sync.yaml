@@ -43,13 +43,14 @@ spec:
     secretRef:
       name: sops-age
   # Platform adoption is complete; subsequent main changes reconcile continuously.
-  # wait: false keeps the 124-resource legacy stack from blocking ~2 minutes every
-  # interval on health checks (which flapped velura-production's dependsOn); the
-  # fleet Kustomizations own the data-platform/banking health checks.
+  # Keep wait: true (contract: velura-production depends on velura-infra), but a
+  # 10m interval cuts the ~2-minute health-check stall (which transiently flapped
+  # velura-production's dependsOn) from every 2m to every 10m. The fleet
+  # Kustomizations own the data-platform/banking health checks.
   suspend: false
   prune: true
   deletionPolicy: Orphan
-  wait: false
+  wait: true
   timeout: 2m
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1

@@ -33,7 +33,7 @@ metadata:
   name: velura-infra
   namespace: flux-system
 spec:
-  interval: 2m
+  interval: 10m
   sourceRef:
     kind: GitRepository
     name: velura-repo
@@ -43,11 +43,14 @@ spec:
     secretRef:
       name: sops-age
   # Platform adoption is complete; subsequent main changes reconcile continuously.
+  # wait: false keeps the 124-resource legacy stack from blocking ~2 minutes every
+  # interval on health checks (which flapped velura-production's dependsOn); the
+  # fleet Kustomizations own the data-platform/banking health checks.
   suspend: false
   prune: true
   deletionPolicy: Orphan
-  wait: true
-  timeout: 5m
+  wait: false
+  timeout: 2m
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

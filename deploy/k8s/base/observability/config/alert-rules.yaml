@@ -178,13 +178,23 @@ groups:
           summary: Audit log writes are failing
           description: Inspect API audit errors, service-role credentials, and audit_log insert privileges. Business actions may not be traceable until this is fixed.
       - alert: BackupTooOld
-        expr: time() - velura_backup_last_success_timestamp_seconds > 90000 or absent(velura_backup_last_success_timestamp_seconds)
+        # Evidence source: the newest successful completion among the three
+        # scheduled off-host backup CronJobs (velura-sim/velura-backup,
+        # data-platform/velura-backup-mlflow, velura-vault/vault-snapshot-backup).
+        # The previous velura_backup_last_success_timestamp_seconds metric was
+        # never exported, so the rule fired permanently while every backup Job
+        # was Completed (false positive since 31/10). Keep the metric branch as
+        # an override when an exporter is installed later.
+        expr: >-
+          (time() - max(kube_cronjob_status_last_successful_time{cronjob=~"velura-backup|velura-backup-mlflow|vault-snapshot-backup"}) > 90000)
+          or (absent(kube_cronjob_status_last_successful_time{cronjob=~"velura-backup|velura-backup-mlflow|vault-snapshot-backup"}))
+          or (velura_backup_last_success_timestamp_seconds < time() - 90000)
         for: 10m
         labels:
           severity: critical
         annotations:
           summary: External backup evidence missing or older than 25 hours
-          description: Verify a real off-host backup job, repository and independent restore evidence. Local files and untested backups do not satisfy recovery; no backup exporter is installed by these monitoring manifests.
+          description: No successful completion of velura-backup, velura-backup-mlflow or vault-snapshot-backup in the last 25 hours (or an installed backup exporter reports an older backup). Check the CronJob status, Job pod events and the target storage; verify restore evidence before closing.
       - alert: GpuTemperatureHigh
         expr: DCGM_FI_DEV_GPU_TEMP > 82
         for: 5m
@@ -213,13 +223,24 @@ groups:
           summary: 'Data platform job failed: {{ $labels.namespace }}/{{ $labels.job_name }}'
           description: A DataHub catalog sync, MLflow backup or KFP fraud-training job reported failed pods. Inspect the job logs, fix the cause and trigger a manual run. Keep failed job evidence until the cause is recorded.
       - alert: DataPlatformCronJobStale
-        expr: (time() - kube_cronjob_status_last_successful_time{cronjob=~"velura-backup-mlflow|velura-bank-fraud-train|velura-datahub-sync|velura-backup|vault-snapshot-backup"} > 93600)
+        # Daily jobs only. The weekly KFP fraud training CronJob (Monday 03:30)
+        # is covered by DataPlatformWeeklyJobStale below; mixing it into the
+        # 26h window produced a false positive every week.
+        expr: (time() - kube_cronjob_status_last_successful_time{cronjob=~"velura-backup-mlflow|velura-datahub-sync|velura-backup|vault-snapshot-backup|velura-dbt-banking|card_fraud_pipeline"} > 93600)
         for: 15m
         labels:
           severity: critical
         annotations:
-          summary: 'Data platform CronJob has no successful run in 26h: {{ $labels.namespace }}/{{ $labels.cronjob }}'
-          description: Daily jobs (MLflow backup, Velura state backup, Vault snapshot, KFP fraud training, DataHub catalog sync) must complete at least once per day. Check CronJob suspend state, job history, pod events and the target storage or service.
+          summary: 'Data platform daily CronJob has no successful run in 26h: {{ $labels.namespace }}/{{ $labels.cronjob }}'
+          description: Daily jobs (MLflow backup, Velura state backup, Vault snapshot, DataHub catalog sync, dbt banking/card-fraud build, card_fraud_pipeline) must complete at least once per day. Check CronJob suspend state, job history, pod events and the target storage or service.
+      - alert: DataPlatformWeeklyJobStale
+        expr: (time() - kube_cronjob_status_last_successful_time{cronjob="velura-bank-fraud-train"} > 691200)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Weekly data platform CronJob has no successful run in 8 days: {{ $labels.namespace }}/{{ $labels.cronjob }}'
+          description: The KFP fraud-training CronJob runs weekly (Monday 03:30 ICT); an 8-day window allows one missed schedule before alerting. Check the CronJob, the KFP pipeline run and MLflow registration.
       - alert: DataPlatformWorkloadUnavailable
         expr: kube_deployment_status_replicas_available{namespace=~"datahub|data-platform", deployment=~"datahub-datahub-gms|datahub-datahub-frontend|mlflow|airflow|cloudflared-dataplatform"} < 1
         for: 10m
